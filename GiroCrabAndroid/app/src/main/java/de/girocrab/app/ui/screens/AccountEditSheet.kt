@@ -1,23 +1,32 @@
 package de.girocrab.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -60,7 +69,7 @@ private fun centsInput(cents: Long): String = String.format(Locale.GERMANY, "%.2
  * Der eigene Tresor schreibt über den Kern, die Demo ändert lokal. Fehler erscheinen im
  * bestehenden Snackbar der Activity, nicht still im Sheet.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AccountEditSheet(
     account: Account,
@@ -95,144 +104,203 @@ fun AccountEditSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            Text("Konto bearbeiten", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "Name, Inhaber und IBAN liegen im Tresor; Änderungen werden direkt gespeichert.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            // Im Datenschutzmodus stehen nur Punkte da: kein Lesen, kein Kopieren, kein Editieren.
-            // Der echte Entwurf bleibt im State, damit ein unveränderter Speichern nichts schreibt.
-            val hiddenHint: @Composable () -> Unit = { Text("Zum Bearbeiten den Datenschutzmodus ausschalten.") }
-            OutlinedTextField(
-                value = if (privacyMode) "••••••" else name,
-                onValueChange = { if (!privacyMode) name = it },
-                label = { Text("Name") },
-                singleLine = true,
-                readOnly = privacyMode,
-                supportingText = if (privacyMode) hiddenHint else null,
-                visualTransformation = if (privacyMode) PasswordVisualTransformation() else VisualTransformation.None,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = if (privacyMode) "••••••" else owner,
-                onValueChange = { if (!privacyMode) owner = it },
-                label = { Text("Kontoinhaber") },
-                singleLine = true,
-                readOnly = privacyMode,
-                supportingText = if (privacyMode) hiddenHint else null,
-                visualTransformation = if (privacyMode) PasswordVisualTransformation() else VisualTransformation.None,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = iban,
-                onValueChange = { iban = it },
-                label = { Text("IBAN") },
-                singleLine = true,
-                readOnly = !account.ibanEditable,
-                supportingText = if (!account.ibanEditable) { { Text("Die IBAN kommt von der Bank.") } } else null,
-                visualTransformation = if (privacyMode) PasswordVisualTransformation() else VisualTransformation.None,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = includeInTotal, onCheckedChange = { includeInTotal = it })
-                Text("In Gesamtsummen einbeziehen", style = MaterialTheme.typography.bodyMedium)
-            }
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text("Notiz") },
-                supportingText = { Text("Erscheint unter dem Kontonamen.") },
-                maxLines = 3,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (showOpening) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Konto bearbeiten", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Name, Inhaber und IBAN liegen im Tresor; Änderungen werden direkt gespeichert.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Im Datenschutzmodus stehen nur Punkte da: kein Lesen, kein Kopieren, kein Editieren.
+                // Der echte Entwurf bleibt im State, damit ein unveränderter Speichern nichts schreibt.
+                val hiddenHint: @Composable () -> Unit = { Text("Zum Bearbeiten den Datenschutzmodus ausschalten.") }
                 OutlinedTextField(
-                    value = opening,
-                    onValueChange = { opening = it },
-                    label = { Text("Startsaldo") },
-                    supportingText = { Text("Leer löscht das Startsaldo.") },
-                    isError = opening.isNotBlank() && openingCents == null,
+                    value = if (privacyMode) "••••••" else name,
+                    onValueChange = { if (!privacyMode) name = it },
+                    label = { Text("Name") },
                     singleLine = true,
+                    readOnly = privacyMode,
+                    supportingText = if (privacyMode) hiddenHint else null,
+                    visualTransformation = if (privacyMode) PasswordVisualTransformation() else VisualTransformation.None,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
-            if (canCorrect) {
-                Text("Saldo korrigieren", style = MaterialTheme.typography.titleSmall)
                 OutlinedTextField(
-                    value = correctionTarget,
-                    onValueChange = { correctionTarget = it },
-                    label = { Text("Neuer Saldo") },
-                    supportingText = { Text("Die Differenz wird als eigene Buchung angelegt.") },
-                    isError = correctionTarget.isNotBlank() && correctionCents == null,
+                    value = if (privacyMode) "••••••" else owner,
+                    onValueChange = { if (!privacyMode) owner = it },
+                    label = { Text("Kontoinhaber") },
                     singleLine = true,
+                    readOnly = privacyMode,
+                    supportingText = if (privacyMode) hiddenHint else null,
+                    visualTransformation = if (privacyMode) PasswordVisualTransformation() else VisualTransformation.None,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(
-                    enabled = correctionCents != null,
-                    onClick = { confirmCorrection = true },
-                ) { Text("Korrekturbuchung anlegen") }
-            }
-
-            Text("Farbe", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ACCOUNT_COLORS.forEach { hex ->
-                    val value = argb(hex)
-                    Box(
-                        Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color(value))
-                            .selectable(selected = color == value, onClick = { color = value })
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "Farbe $hex"
-                                stateDescription = if (color == value) "ausgewählt" else "nicht ausgewählt"
-                            }
-                            .then(
-                                if (color == value) {
-                                    Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                } else Modifier,
-                            ),
+                OutlinedTextField(
+                    value = if (privacyMode) "••••••" else iban,
+                    onValueChange = { if (!privacyMode) iban = it },
+                    label = { Text("IBAN") },
+                    singleLine = true,
+                    readOnly = privacyMode || !account.ibanEditable,
+                    supportingText = when {
+                        privacyMode -> hiddenHint
+                        !account.ibanEditable -> { { Text("Die IBAN kommt von der Bank.") } }
+                        else -> null
+                    },
+                    visualTransformation = if (privacyMode) PasswordVisualTransformation() else VisualTransformation.None,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "In Gesamtsummen einbeziehen",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = includeInTotal, onCheckedChange = { includeInTotal = it })
+                }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Notiz") },
+                    supportingText = { Text("Erscheint unter dem Kontonamen.") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (showOpening) {
+                    OutlinedTextField(
+                        value = opening,
+                        onValueChange = { opening = it },
+                        label = { Text("Startsaldo") },
+                        supportingText = { Text("Leer löscht das Startsaldo.") },
+                        isError = opening.isNotBlank() && openingCents == null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            }
-            TextButton(onClick = { color = null }) { Text("Standardfarbe") }
+                if (canCorrect) {
+                    Text("Saldo korrigieren", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(
+                        value = correctionTarget,
+                        onValueChange = { correctionTarget = it },
+                        label = { Text("Neuer Saldo") },
+                        supportingText = { Text("Die Differenz wird als eigene Buchung angelegt.") },
+                        isError = correctionTarget.isNotBlank() && correctionCents == null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(
+                        enabled = correctionCents != null,
+                        onClick = { confirmCorrection = true },
+                    ) { Text("Korrekturbuchung anlegen") }
+                }
 
-            ExposedDropdownMenuBox(expanded = kindMenuOpen, onExpandedChange = { kindMenuOpen = it }) {
-                OutlinedTextField(
-                    value = accountKindLabel(kind),
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Kontoart") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(kindMenuOpen) },
-                    modifier = Modifier.menuAnchor().fillMaxWidth(),
-                )
-                ExposedDropdownMenu(expanded = kindMenuOpen, onDismissRequest = { kindMenuOpen = false }) {
-                    AccountKind.values().forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(accountKindLabel(option)) },
-                            onClick = { kind = option; kindMenuOpen = false },
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Farbe", style = MaterialTheme.typography.titleSmall)
+                    TextButton(
+                        onClick = { color = null },
+                        enabled = color != null,
+                    ) { Text("Standardfarbe") }
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ACCOUNT_COLORS.forEach { hex ->
+                        val value = argb(hex)
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(value))
+                                .selectable(selected = color == value, onClick = { color = value })
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "Farbe $hex"
+                                    stateDescription = if (color == value) "ausgewählt" else "nicht ausgewählt"
+                                }
+                                .then(
+                                    if (color == value) {
+                                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                    } else Modifier,
+                                ),
                         )
                     }
                 }
+
+                ExposedDropdownMenuBox(expanded = kindMenuOpen, onExpandedChange = { kindMenuOpen = it }) {
+                    OutlinedTextField(
+                        value = accountKindLabel(kind),
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Kontoart") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(kindMenuOpen) },
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth(),
+                    )
+                    ExposedDropdownMenu(expanded = kindMenuOpen, onDismissRequest = { kindMenuOpen = false }) {
+                        AccountKind.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(accountKindLabel(option)) },
+                                onClick = { kind = option; kindMenuOpen = false },
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Das Konto wurde aufgelöst",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = archived,
+                        onCheckedChange = { checked ->
+                            if (checked && !account.archived) confirmArchive = true else archived = checked
+                        },
+                    )
+                }
             }
 
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Switch(
-                    checked = archived,
-                    onCheckedChange = { checked ->
-                        if (checked && !account.archived) confirmArchive = true else archived = checked
-                    },
-                )
-                Text("Das Konto wurde aufgelöst", style = MaterialTheme.typography.bodyMedium)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("Abbrechen") }
+            HorizontalDivider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Abbrechen") }
+                Button(
                     enabled = name.isNotBlank() && !(showOpening && opening.isNotBlank() && openingCents == null),
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         onSave(
                             AccountEditDraft(
