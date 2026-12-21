@@ -23,6 +23,7 @@ import de.girocrab.app.security.SyncChallenge
 import de.girocrab.app.security.SyncRun
 import de.girocrab.app.security.SyncStep
 import de.girocrab.app.security.SyncSummary
+import de.girocrab.app.ui.screens.EnableBankingKeyFile
 import de.girocrab.app.ui.screens.SepaTransferDraft
 import de.girocrab.app.ui.screens.isValidIban
 import java.io.File
@@ -156,6 +157,11 @@ data class AppUiState(
      * nichts gelesen wurde. Geheimnisse kommen ohne Wert an; den holt nur `getSetting`.
      */
     val settings: List<VaultSetting> = emptyList(),
+    /** Enable-Banking-(PSD2)-Einstellungen aus dem Tresor (`enablebanking.*`). */
+    val enableBankingApplicationId: String = "",
+    val enableBankingRedirectUrl: String = "",
+    /** Wahr, wenn `enablebanking.private_key_pem` im Tresor gesetzt ist (`hasValue`, nie im Klartext). */
+    val enableBankingKeyStored: Boolean = false,
     /**
      * The rule draft's matches as the core reports them (`preview_rule`, at most
      * [AppViewModel.PREVIEW_LIMIT]). Empty in demo, which has no core to ask (#1880).
@@ -806,6 +812,7 @@ class AppViewModel(
                     recoveryKey = null,
                     // Die Einstellungen liegen im Tresor (#1430), nicht in der Demo.
                     settings = emptyList(), useOwnFintsId = false,
+                    enableBankingApplicationId = "", enableBankingRedirectUrl = "", enableBankingKeyStored = false,
                     // Die Händlererkennung gehört zum eigenen Tresor, nicht in die Demo (#3432 review).
                     merchantEnabled = false, merchantBuiltin = emptyList(),
                     merchantCustomNames = emptyList(), merchantError = null,
@@ -4393,11 +4400,91 @@ class AppViewModel(
     private fun settingsVault(): OwnVault? =
         ownVault?.takeIf { _state.value.vaultState == VaultState.Own }
     /**
+     * Speichert Enable-Banking-(PSD2)-Einstellungen (Application-ID, optional neuen PEM-Schlüssel
+     * und Redirect-URL) gesammelt unter [writeLock] auf [ioDispatcher] und lädt den Katalog neu.
+     */
+    fun saveEnableBankingSettings(
+        applicationId: String,
+        privateKeyPem: String?,
+        redirectUrl: String,
+    ) {
+        val vault = settingsVault()
+        if (vault == null) {
+            _state.update { it.copy(error = "Einstellungen brauchen einen geöffneten Tresor.") }
+            return
+        }
+        val appId = applicationId.trim()
+        val pem = privateKeyPem?.trim()?.takeIf { it.isNotEmpty() }
+        val redirect = redirectUrl.trim()
+        if (appId.isEmpty() && pem == null && redirect.isEmpty()) return
+
+        lastWrite = viewModelScope.launch {
+            writeLock.withLock {
+                _state.update { it.copy(saving = true, error = null) }
+                try {
+                    val result = withContext(ioDispatcher) {
+                        if (appId.isNotEmpty()) {
+                            vault.setSetting(EnableBankingKeyFile.KEY_APPLICATION_ID, appId)
+                        }
+                        if (pem != null) {
+                            vault.setSetting(EnableBankingKeyFile.KEY_PRIVATE_KEY_PEM, pem)
+                        }
+                        if (redirect.isNotEmpty()) {
+                            vault.setSetting(EnableBankingKeyFile.KEY_REDIRECT_URL, redirect)
+                        }
+                        vault.listSettings().map(VaultSnapshotMapper::setting) to vault.fintsProductIdMode()
+                    }
+                    if (ownVault === vault && _state.value.vaultState == VaultState.Own) {
+                        _state.update {
+                            applyVaultSettings(it, result.first, result.second).copy(
+                                saving = false,
+                                notice = "Enable-Banking-Einstellungen gespeichert.",
+                            )
+                        }
+                    } else {
+                        _state.update { it.copy(saving = false) }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (ownVault === vault) {
+                        _state.update {
+                            it.copy(
+                                saving = false,
+                                error = errorText("Enable-Banking-Einstellungen speichern", e),
+                            )
+                        }
+                    } else {
+                        _state.update { it.copy(saving = false) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyVaultSettings(
+        state: AppUiState,
+        settings: List<VaultSetting>,
+        fintsMode: String,
+    ): AppUiState {
+        val appId = settings.firstOrNull { it.key == EnableBankingKeyFile.KEY_APPLICATION_ID }?.value.orEmpty()
+        val redirect = settings.firstOrNull { it.key == EnableBankingKeyFile.KEY_REDIRECT_URL }?.value.orEmpty()
+        val keyStored = settings.firstOrNull { it.key == EnableBankingKeyFile.KEY_PRIVATE_KEY_PEM }?.hasValue == true
+        return state.copy(
+            settings = settings,
+            useOwnFintsId = fintsMode == FINTS_MODE_OWN,
+            enableBankingApplicationId = appId,
+            enableBankingRedirectUrl = redirect,
+            enableBankingKeyStored = keyStored,
+        )
+    }
+
+    /**
      * Liest die Einstellungen des Tresors (#1430) — nach dem Öffnen und nach jedem Schreibzugriff.
      * Das Ergebnis gilt nur, solange derselbe Tresor offen ist (dieselbe Bindung wie [runWrite]).
      */
     private fun reloadSettings(vault: OwnVault) {
-        settingsLoad = viewModelScope.launch(Dispatchers.IO) {
+        settingsLoad = viewModelScope.launch(ioDispatcher) {
             val rows = try {
                 vault.listSettings().map(VaultSnapshotMapper::setting) to vault.fintsProductIdMode()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -4409,9 +4496,7 @@ class AppViewModel(
                 return@launch
             }
             if (ownVault === vault) {
-                _state.update {
-                    it.copy(settings = rows.first, useOwnFintsId = rows.second == FINTS_MODE_OWN)
-                }
+                _state.update { applyVaultSettings(it, rows.first, rows.second) }
             }
         }
     }
@@ -4428,13 +4513,7 @@ class AppViewModel(
                     val settings = vault.listSettings().map(VaultSnapshotMapper::setting)
                     val mode = vault.fintsProductIdMode()
                     if (ownVault === vault) {
-                        _state.update {
-                            it.copy(
-                                saving = false,
-                                settings = settings,
-                                useOwnFintsId = mode == FINTS_MODE_OWN,
-                            )
-                        }
+                        _state.update { applyVaultSettings(it, settings, mode).copy(saving = false) }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e

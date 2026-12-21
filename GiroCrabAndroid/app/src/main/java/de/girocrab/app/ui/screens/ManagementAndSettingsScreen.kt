@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1061,6 +1062,10 @@ fun SettingsScreen(
     onOpenSyncLog: () -> Unit = {},
     onSaveSetting: (key: String, value: String) -> Unit = { _, _ -> },
     onRevealSetting: suspend (key: String) -> String = { "" },
+    onPickEnableBankingPem: () -> Unit = {},
+    pickedEnableBankingPem: Result<ParsedEnableBankingKey>? = null,
+    onConsumeEnableBankingPem: () -> Unit = {},
+    onSaveEnableBankingSettings: (applicationId: String, privateKeyPem: String?, redirectUrl: String) -> Unit = { _, _, _ -> },
     /** Einstellungen › Händler: Mitgelieferte und eigene Händler, gelesen aus dem Kern. */
     merchantEnabled: Boolean = false,
     merchantBuiltin: List<CoreBuiltinMerchant> = emptyList(),
@@ -1312,6 +1317,113 @@ fun SettingsScreen(
                         onReveal = onRevealSetting,
                         onDismiss = { editing = null },
                     )
+                }
+            }
+            SettingsSection("PSD2 (Enable Banking)") {
+                val ebEnabled = !state.demoActive && state.vaultState == VaultState.Own && !state.saving
+                var ebAppId by rememberSaveable { mutableStateOf(state.enableBankingApplicationId) }
+                var ebRedirectUrl by rememberSaveable {
+                    mutableStateOf(
+                        state.enableBankingRedirectUrl.ifBlank { EnableBankingKeyFile.DEFAULT_REDIRECT_URL },
+                    )
+                }
+                // Privater Schlüssel bleibt im Arbeitsspeicher, nie im saved-instance-state Bundle.
+                var ebPendingPem by remember { mutableStateOf<String?>(null) }
+                var ebFileNote by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+                LaunchedEffect(state.enableBankingApplicationId, state.enableBankingRedirectUrl, state.vaultState) {
+                    if (state.vaultState == VaultState.Own) {
+                        ebAppId = state.enableBankingApplicationId
+                        ebRedirectUrl = state.enableBankingRedirectUrl.ifBlank { EnableBankingKeyFile.DEFAULT_REDIRECT_URL }
+                    } else {
+                        ebAppId = ""
+                        ebRedirectUrl = EnableBankingKeyFile.DEFAULT_REDIRECT_URL
+                        ebPendingPem = null
+                        ebFileNote = null
+                    }
+                }
+
+                LaunchedEffect(pickedEnableBankingPem) {
+                    val result = pickedEnableBankingPem ?: return@LaunchedEffect
+                    result.fold(
+                        onSuccess = { parsed ->
+                            ebPendingPem = parsed.pem
+                            if (parsed.applicationId != null) {
+                                ebAppId = parsed.applicationId
+                            }
+                            ebFileNote = true to if (ebAppId.isNotBlank()) {
+                                "Schlüssel und Application-ID übernommen"
+                            } else {
+                                "Schlüssel übernommen – Application-ID bitte eintragen"
+                            }
+                        },
+                        onFailure = { err ->
+                            ebFileNote = false to (err.message ?: "Die Schlüsseldatei konnte nicht gelesen werden.")
+                        },
+                    )
+                    onConsumeEnableBankingPem()
+                }
+
+                Text(
+                    if (state.enableBankingKeyStored) "Schlüssel gespeichert" else "Kein Schlüssel hinterlegt",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (state.enableBankingKeyStored) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                if (state.demoActive) {
+                    Text("Im Demo-Modus nicht verfügbar.", style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(
+                    onClick = onPickEnableBankingPem,
+                    enabled = ebEnabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text("Schlüsseldatei (.pem) wählen …")
+                }
+                ebFileNote?.let { (ok, note) ->
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    )
+                }
+                OutlinedTextField(
+                    value = ebAppId,
+                    onValueChange = { ebAppId = it },
+                    label = { Text("Application-ID") },
+                    placeholder = { Text("wird aus dem Dateinamen übernommen") },
+                    singleLine = true,
+                    enabled = ebEnabled,
+                    visualTransformation = if (state.privacyMode) {
+                        PasswordVisualTransformation()
+                    } else {
+                        VisualTransformation.None
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = ebRedirectUrl,
+                    onValueChange = { ebRedirectUrl = it },
+                    label = { Text("Redirect-URL") },
+                    placeholder = { Text(EnableBankingKeyFile.DEFAULT_REDIRECT_URL) },
+                    singleLine = true,
+                    enabled = ebEnabled,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = {
+                        val redirect = ebRedirectUrl.trim().ifEmpty { EnableBankingKeyFile.DEFAULT_REDIRECT_URL }
+                        onSaveEnableBankingSettings(ebAppId.trim(), ebPendingPem, redirect)
+                        ebPendingPem = null
+                        ebFileNote = null
+                    },
+                    enabled = ebEnabled && (ebAppId.isNotBlank() || ebPendingPem != null || ebRedirectUrl.isNotBlank()),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Speichern")
                 }
             }
             SettingsSection("FinTS-Produkt-ID") {

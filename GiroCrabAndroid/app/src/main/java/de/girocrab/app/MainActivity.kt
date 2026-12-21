@@ -9,9 +9,12 @@ import androidx.compose.foundation.background
 
 import android.app.LocaleManager
 import android.content.ActivityNotFoundException
+import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import android.os.LocaleList
@@ -43,6 +46,8 @@ import de.girocrab.app.ui.screens.ImportPasswordDialog
 import de.girocrab.app.ui.screens.RestoreKeyDialog
 import de.girocrab.app.ui.screens.BookingStreamScreen
 import de.girocrab.app.ui.screens.CategoryManagerDialog
+import de.girocrab.app.ui.screens.EnableBankingKeyFile
+import de.girocrab.app.ui.screens.ParsedEnableBankingKey
 import de.girocrab.app.ui.screens.PaymentsScreen
 import de.girocrab.app.ui.screens.RuleEditorDialog
 import de.girocrab.app.ui.screens.SettingsScreen
@@ -320,6 +325,17 @@ fun GiroCrabRoot(
     // Counts selections: a slow copy must not replace the backup the user picked afterwards.
     val backupGeneration = remember { java.util.concurrent.atomic.AtomicInteger(0) }
     val scope = rememberCoroutineScope()
+    var pickedEnableBankingPem by remember { mutableStateOf<Result<ParsedEnableBankingKey>?>(null) }
+    val pemGeneration = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val pickEnableBankingPem = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val mine = pemGeneration.incrementAndGet()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { readEnableBankingPem(context, uri) }
+            if (mine != pemGeneration.get()) return@launch
+            pickedEnableBankingPem = result
+        }
+    }
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val mine = backupGeneration.incrementAndGet()
@@ -570,6 +586,18 @@ fun GiroCrabRoot(
                             onOpenSyncLog = { showSyncLog = true },
                             onSaveSetting = vm::setVaultSetting,
                             onRevealSetting = { key -> vm.revealSetting(key) },
+                            onPickEnableBankingPem = {
+                                try {
+                                    pickEnableBankingPem.launch(arrayOf("*/*"))
+                                } catch (_: ActivityNotFoundException) {
+                                    pickedEnableBankingPem = Result.failure(
+                                        IllegalStateException("Die Dateiauswahl ist nicht verfügbar."),
+                                    )
+                                }
+                            },
+                            pickedEnableBankingPem = pickedEnableBankingPem,
+                            onConsumeEnableBankingPem = { pickedEnableBankingPem = null },
+                            onSaveEnableBankingSettings = vm::saveEnableBankingSettings,
                             merchantEnabled = state.merchantEnabled,
                             merchantBuiltin = state.merchantBuiltin,
                             merchantCustomNames = state.merchantCustomNames,
@@ -1144,4 +1172,37 @@ private fun describe(result: UnlockResult): String? = when (result) {
     UnlockResult.SoftReleased -> null
     UnlockResult.Unavailable -> "Entsperren ist auf diesem Gerät nicht verfügbar."
     is UnlockResult.Refused -> result.message ?: "Entsperren abgebrochen."
+}
+
+private fun readEnableBankingPem(context: Context, uri: Uri): Result<ParsedEnableBankingKey> {
+    val fileName = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment.orEmpty()
+
+    val bytes = try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                total += n
+                if (total > EnableBankingKeyFile.MAX_PEM_BYTES) {
+                    return Result.failure(
+                        IllegalArgumentException("Die gewählte Datei ist zu groß (maximal 256 KB)."),
+                    )
+                }
+                out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        } ?: return Result.failure(IllegalStateException("Die gewählte Datei ließ sich nicht öffnen."))
+    } catch (e: Exception) {
+        return Result.failure(IllegalStateException("Die gewählte Datei ließ sich nicht lesen.", e))
+    }
+
+    val content = bytes.toString(Charsets.UTF_8)
+    return EnableBankingKeyFile.parsePemFile(fileName, content)
 }
